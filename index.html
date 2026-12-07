@@ -101,11 +101,17 @@ td{padding:8px 0;border-bottom:1px solid var(--line);text-align:right}
 .stat.total{font-weight:600}
 .stat>span:last-child{white-space:nowrap;text-align:right}
 .stat>span:first-child{min-width:0}
+.top .right{display:flex;align-items:center;gap:10px}
+.top .right button{min-height:32px;padding:4px 10px;font-size:13px}
+.linkish{border:0;background:transparent;color:var(--muted);padding:6px 0;min-height:0;text-decoration:underline;font-weight:400}
 </style>
 
 <header class="top">
   <h1>Net Worth Ledger</h1>
-  <span class="where">Data stays on this device</span>
+  <div class="right">
+    <span class="where">Data stays on this device</span>
+    <button type="button" id="lockBtn" hidden>Lock now</button>
+  </div>
 </header>
 <main id="view"><noscript>This page needs JavaScript.</noscript></main>
 <nav class="tabs" id="tabs" aria-label="Sections"></nav>
@@ -363,16 +369,84 @@ function h(tag, attrs, ...kids){
   return el;
 }
 
+/* ---------- passcode lock: Web Crypto only ----------
+   With the lock on, localStorage holds an envelope {enc,kdf,iter,salt,iv,ct}: the state as
+   AES-GCM ciphertext under a 256-bit key derived from the passcode with PBKDF2-SHA-256.
+   The passcode itself is never stored; the key lives in memory only while unlocked. */
+const GUARD = KEY+'.guard';              // wrong-guess counter, so a reload does not reset the slowdown
+const ITER = 600000, ITER_MIN = 100000, ITER_MAX = 5000000;
+const AUTO_LOCK_MS = 60000, MIN_PASS = 6;
+const WAITS = [0,0,0,5,15,30,60,120,300]; // seconds to wait after the nth wrong guess in a row
+const cryptoOk = !!(window.crypto && crypto.subtle && window.isSecureContext !== false);
+const lock = {on:false, key:null, salt:null, iter:ITER};
+let locked = false;
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64e = u8 => { let s=''; for(let i=0;i<u8.length;i+=0x8000) s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000)); return btoa(s); };
+const b64d = s => Uint8Array.from(atob(s), c=>c.charCodeAt(0));
+const isEnv = o => !!(o && o.enc==='AES-GCM' && typeof o.ct==='string' && typeof o.iv==='string' && typeof o.salt==='string'
+  && Number.isInteger(o.iter) && o.iter>=ITER_MIN && o.iter<=ITER_MAX);
+async function deriveKey(pass, salt, iter){
+  const base = await crypto.subtle.importKey('raw', enc.encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:iter, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+}
+async function sealEnv(key, salt, iter, plain){
+  const iv = crypto.getRandomValues(new Uint8Array(12));   // fresh IV for every write
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, enc.encode(plain)));
+  return {v:1, enc:'AES-GCM', kdf:'PBKDF2-SHA-256', iter, salt:b64e(salt), iv:b64e(iv), ct:b64e(ct)};
+}
+async function openEnv(key, env){
+  return dec.decode(await crypto.subtle.decrypt({name:'AES-GCM', iv:b64d(env.iv)}, key, b64d(env.ct)));
+}
+function guard(){ try{ const g=JSON.parse(localStorage.getItem(GUARD)||'null'); if(g) return {fails:+g.fails||0, until:+g.until||0}; }catch(e){} return {fails:0, until:0}; }
+function setGuard(g){ try{ if(g.fails) localStorage.setItem(GUARD, JSON.stringify(g)); else localStorage.removeItem(GUARD); }catch(e){} }
+const waitLeft = () => Math.max(0, Math.ceil((guard().until-Date.now())/1000));
+/* Checks a passcode against the stored data. Resolves {key, plain, env}; rejects with a message. Every wrong guess raises the wait. */
+async function tryPasscode(pass){
+  const w = waitLeft(); if(w) throw new Error('Too many wrong tries. Wait '+w+' s.');
+  await writeChain;
+  let env; try{ env = JSON.parse(localStorage.getItem(KEY)||'null'); }catch(e){}
+  if(!isEnv(env)) throw new Error('The saved data is not encrypted or is damaged.');
+  const key = await deriveKey(pass, b64d(env.salt), env.iter);
+  let plain;
+  try{ plain = await openEnv(key, env); }
+  catch(e){
+    const g = guard(); g.fails++; g.until = Date.now() + WAITS[Math.min(g.fails, WAITS.length-1)]*1000; setGuard(g);
+    throw new Error('Wrong passcode.');
+  }
+  setGuard({fails:0, until:0});
+  return {key, plain, env};
+}
+const passOk = p => [...p].length >= MIN_PASS;
+
 /* ---------- state ---------- */
+let writeChain = Promise.resolve();
 let state = load();
 function blank(){ return {v:1, accounts:[], snapshots:[], flows:[], lastBackup:null, seeded:false}; }
 function load(){
-  try{ const s = JSON.parse(localStorage.getItem(KEY)||'null'); if(s&&s.v===1) return s; }catch(e){}
+  try{
+    const s = JSON.parse(localStorage.getItem(KEY)||'null');
+    if(s && s.enc){ lock.on = true; locked = true; return null; }   // encrypted: wait for the passcode
+    if(s&&s.v===1) return s;
+  }catch(e){}
   return blank();
 }
 let storageOk = true;
+function setStorageOk(v){ if(storageOk!==v){ storageOk=v; if(!locked && tab==='data') render(); } }
+/* Writes are queued so an older encrypted write can never land after a newer one. Returns the queue. */
 function save(){
-  try{ localStorage.setItem(KEY, JSON.stringify(state)); storageOk = true; }catch(e){ storageOk = false; }
+  if(locked || !state) return writeChain;
+  const plain = JSON.stringify(state), key = lock.on ? lock.key : null, salt = lock.salt, iter = lock.iter;
+  writeChain = writeChain.then(async () => {
+    const text = key ? JSON.stringify(await sealEnv(key, salt, iter, plain)) : plain;
+    localStorage.setItem(KEY, text); setStorageOk(true);
+  }).catch(() => setStorageOk(false));
+  return writeChain;
+}
+function lockNow(){
+  if(!lock.on || locked) return;
+  locked = true; state = null; lock.key = null;
+  Object.assign(ui, {parsed:null, fileName:'', saved:null, error:null, backupText:'', restoreText:'', pendingRestore:null, note:null, confirmClear:false, del:null, forgot:0, lockErr:''});
+  render();
 }
 function hasDemo(){ return state.accounts.some(a=>a.demo); }
 function removeDemo(){
@@ -399,7 +473,7 @@ function seedDemo(){
   }
   state.seeded = true; save();
 }
-if(!state.seeded && !state.accounts.length) seedDemo();
+if(state && !state.seeded && !state.accounts.length) seedDemo();
 
 /* ---------- derived ---------- */
 const snapDates = () => [...new Set(state.snapshots.map(s=>s.date))].sort();
@@ -437,16 +511,81 @@ function chart(points){
 const view = document.getElementById('view');
 const TABS=[['overview','Overview'],['import','Import'],['compare','Compare'],['data','Data']];
 let tab='overview', flash=null;
-const ui = {file:null, parsed:null, fileName:'', accountId:'', newName:'', snapDate:today(), saved:null, error:null, from:'', to:'', confirmClear:false, backupText:'', restoreText:'', note:null};
+const ui = {file:null, parsed:null, fileName:'', accountId:'', newName:'', snapDate:today(), saved:null, error:null, from:'', to:'', confirmClear:false, backupText:'', restoreText:'', note:null, pendingRestore:null, forgot:0, lockErr:''};
 
 function go(t){ tab=t; ui.note=null; render(); window.scrollTo(0,0); try{ history.replaceState(null,'','#'+t); }catch(e){ try{location.hash=t;}catch(_){} } }
 function renderTabs(){
   const nav=document.getElementById('tabs'); nav.textContent='';
+  nav.style.display = locked ? 'none' : '';
+  if(locked) return;
   for(const [id,name] of TABS) nav.append(h('button',{type:'button','aria-current':id===tab?'page':null,onclick:()=>go(id)},name));
 }
+let lockTimer=null;
 function render(){
+  clearInterval(lockTimer); lockTimer=null;
+  document.getElementById('lockBtn').hidden = !(lock.on && !locked);
   renderTabs(); view.textContent='';
+  if(locked){ vLock(); return; }
   ({overview:vOverview,import:vImport,compare:vCompare,data:vData})[tab]();
+}
+
+/* ----- lock screen ----- */
+function vLock(){
+  let busy=false;
+  const inp=h('input',{type:'password',id:'lp',autocomplete:'current-password',autocapitalize:'off',spellcheck:'false'});
+  const btn=h('button',{class:'primary',type:'submit'},'Unlock');
+  const msg=h('div',{'aria-live':'polite'});
+  const tick=()=>{
+    const w=waitLeft();
+    btn.disabled = busy || w>0;
+    const t = [ui.lockErr, w?'Try again in '+w+' s.':''].filter(Boolean).join(' ');
+    msg.textContent=''; if(t) msg.append(h('div',{class:'msg bad',style:'margin-top:10px'},t));
+    if(!w && lockTimer){ clearInterval(lockTimer); lockTimer=null; }
+  };
+  const form=h('form',{onsubmit:async e=>{
+    e.preventDefault(); if(busy||waitLeft()) return;
+    if(!cryptoOk){ ui.lockErr='This browser cannot decrypt here. Open the app over https.'; tick(); return; }
+    busy=true; btn.textContent='Unlocking…'; ui.lockErr=''; tick();
+    try{
+      const r=await tryPasscode(inp.value);
+      const s=JSON.parse(r.plain);
+      if(!s||s.v!==1) throw new Error('The saved data is damaged.');
+      lock.key=r.key; lock.salt=b64d(r.env.salt); lock.iter=r.env.iter;
+      state=s; locked=false; ui.lockErr=''; ui.forgot=0; render();
+    }catch(err){
+      busy=false; btn.textContent='Unlock'; inp.value=''; ui.lockErr=err.message; tick(); inp.focus();
+      if(waitLeft() && !lockTimer) lockTimer=setInterval(tick,1000);
+    }
+  }},
+    h('label',null,'Passcode',inp),
+    h('div',{class:'actions',style:'margin-top:12px'},btn),msg);
+  view.append(h('div',{class:'card'},h('h2',null,'Locked'),
+    h('p',{class:'muted small',style:'margin:0 0 10px'},'Your data is encrypted. Enter your passcode to open it.'),form));
+
+  const f=h('div',{class:'card'});
+  if(ui.forgot===0) f.append(h('button',{type:'button',class:'linkish',onclick:()=>{ui.forgot=1;render();}},'Forgot passcode?'));
+  else{
+    f.append(h('h2',null,'Forgot passcode'),
+      h('div',{class:'msg bad'}, ui.forgot===1
+        ? 'Without the passcode nobody can read this data, not even you. The only way back in is to erase everything on this device and start again. You can then restore a backup, if you have one, with the passcode it was made with.'
+        : 'Last check: this erases all your accounts, snapshots and statement lines on this device. It cannot be undone.'),
+      h('div',{class:'actions',style:'margin-top:10px'},
+        h('button',{type:'button',class:'danger',onclick:()=>{
+          if(ui.forgot===1){ ui.forgot=2; render(); return; }
+          try{ localStorage.removeItem(KEY); }catch(e){}
+          setGuard({fails:0,until:0});
+          lock.on=false; lock.key=null; lock.salt=null; locked=false;
+          state=blank(); state.seeded=true; save();
+          ui.forgot=0; ui.lockErr=''; tab='data'; ui.note={ok:true,t:'All data was erased and the lock is off. Restore a backup below, or start again.'};
+          try{ history.replaceState(null,'','#data'); }catch(e){}
+          render();
+        }}, ui.forgot===1?'Erase all data':'Yes, erase everything now'),
+        h('button',{type:'button',onclick:()=>{ui.forgot=0;render();}},'Cancel')));
+  }
+  view.append(f);
+  tick();
+  if(waitLeft()) lockTimer=setInterval(tick,1000);
+  requestAnimationFrame(()=>inp.focus());
 }
 function demoBanner(){
   if(!hasDemo()) return null;
@@ -508,7 +647,7 @@ function defaultAccount(){
 async function onFile(file){
   ui.saved=null; ui.error=null; ui.parsed=null; ui.fileName=file.name;
   try{
-    const text=await file.text(); const p=Core.parseFile(text); ui.parsed=p;
+    const text=await file.text(); if(locked) return; const p=Core.parseFile(text); ui.parsed=p;
     if(!ui.accountId||!state.accounts.some(a=>a.id===ui.accountId)) ui.accountId=defaultAccount();
     if(p.type==='unknown'){
       const {rows}=Core.parseCSV(text); ui.parsed.header=(rows[0]||[]).slice(0,14).join(' | ');
@@ -669,10 +808,17 @@ function vCompare(){
 }
 
 /* ----- data ----- */
+/* With the lock on, a backup is the same kind of envelope as the saved data, sealed with the current passcode. */
+async function backupText(){
+  const head={app:'net-worth-ledger',exported:new Date().toISOString()};
+  if(lock.on && lock.key) return JSON.stringify(Object.assign(head, await sealEnv(lock.key, lock.salt, lock.iter, JSON.stringify(state))), null, 1);
+  return JSON.stringify(Object.assign(head,{state}),null,1);
+}
 async function saveBackup(){
   ui.note=null;
-  const text=JSON.stringify({app:'net-worth-ledger',exported:new Date().toISOString(),state},null,1);
+  let text='';
   try{
+    text=await backupText();
     const name='net-worth-backup-'+today()+'.json';
     const inClaude = !!(window.claude && window.claude.use);
     const dl = inClaude ? await window.claude.use('downloads') : null;
@@ -695,25 +841,101 @@ async function saveBackup(){
     if(e && e.name==='AbortError') ui.note={ok:false,t:'Backup cancelled.'};
     else{
       ui.note = e&&e.code==='declined' ? {ok:false,t:'Backup cancelled.'} : {ok:false,t:'The backup could not be saved ('+((e&&(e.code||e.name))||'error')+'). Use Copy instead.'};
-      ui.backupText=text;
+      if(text) ui.backupText=text;
     }
   }
+  if(locked) return;
   render();
 }
 async function copyBackup(){
-  const text=JSON.stringify({app:'net-worth-ledger',exported:new Date().toISOString(),state},null,1);
+  const text=await backupText();
+  if(locked) return;
   ui.backupText=text;
   try{ await navigator.clipboard.writeText(text); state.lastBackup=today(); save(); ui.note={ok:true,t:'Copied. Paste it into a note or file you keep safe.'}; }
   catch(e){ ui.note={ok:false,t:'Copying was refused. Select the text below and copy it by hand.'}; }
-  render();
+  if(!locked) render();
 }
-function restore(text){
+/* pass is given only for an encrypted backup, once the person has typed its passcode. */
+async function restore(text, pass){
   try{
-    const o=JSON.parse(text); const s=o.state||o;
+    const o=JSON.parse(text); let s, wasEnc=false;
+    if(o && o.enc){
+      if(!isEnv(o)) throw new Error('This encrypted backup is damaged.');
+      if(!cryptoOk) throw new Error('this browser cannot decrypt here. Open the app over https.');
+      if(pass==null){ ui.pendingRestore=text; ui.note={ok:true,t:'This backup is encrypted. Enter the passcode it was made with.'}; render(); return; }
+      let plain;
+      try{ plain=await openEnv(await deriveKey(pass,b64d(o.salt),o.iter),o); }
+      catch(e){ throw new Error('wrong passcode for this backup.'); }
+      s=JSON.parse(plain); wasEnc=true;
+    } else s=o.state||o;
     if(!s||s.v!==1||!Array.isArray(s.accounts)||!Array.isArray(s.snapshots)||!Array.isArray(s.flows)) throw new Error('This is not a backup of this app.');
-    state=s; state.seeded=true; save(); ui.note={ok:true,t:'Backup restored: '+s.accounts.length+' accounts, '+s.snapshots.length+' snapshots, '+s.flows.length+' lines.'}; ui.restoreText='';
+    if(locked) return;
+    state=s; state.seeded=true; save();
+    const how = lock.on ? ' It is protected by your current passcode.' : wasEnc ? ' The lock is off, so it is now stored without encryption.' : '';
+    ui.note={ok:true,t:'Backup restored: '+s.accounts.length+' accounts, '+s.snapshots.length+' snapshots, '+s.flows.length+' lines.'+how}; ui.restoreText=''; ui.pendingRestore=null;
   }catch(e){ ui.note={ok:false,t:'Could not restore: '+e.message}; }
-  render();
+  if(!locked) render();
+}
+
+/* ----- passcode lock settings ----- */
+function lockCard(){
+  const card=h('div',{class:'card'},h('h2',null,'Passcode lock'));
+  const msg=h('div');
+  const err=t=>{ msg.textContent=''; msg.append(h('div',{class:'msg bad',style:'margin-top:10px'},t)); };
+  const pw=(id,label,auto)=>h('label',null,label,h('input',{type:'password',id,autocomplete:auto,autocapitalize:'off',spellcheck:'false'}));
+  const val=id=>card.querySelector('#'+id).value;
+  /* runs a slow action with its button disabled, shows its error in this card */
+  const act=(btn,fn)=>async()=>{
+    msg.textContent=''; const label=btn.textContent; btn.disabled=true; btn.textContent='Working…';
+    try{ await fn(); }catch(e){ if(!locked){ btn.disabled=false; btn.textContent=label; err(e.message); } }
+  };
+  const checkNew=(a,b)=>{ if(!passOk(a)) throw new Error('The passcode needs at least '+MIN_PASS+' characters.'); if(a!==b) throw new Error('The two new passcodes are not the same.'); };
+  const hint=h('p',{class:'muted small',style:'margin:8px 0 0'},'At least '+MIN_PASS+' characters. Letters and numbers together are far harder to guess than digits alone.');
+  if(!cryptoOk){
+    card.append(h('p',{class:'muted small',style:'margin:0'},'This browser does not offer encryption on this page. Open the app over https to use the lock.'));
+    return card;
+  }
+  if(!lock.on){
+    const on=h('button',{class:'primary',type:'button'},'Turn on lock');
+    on.addEventListener('click',act(on,async()=>{
+      const a=val('pn'), b=val('pr'); checkNew(a,b);
+      const salt=crypto.getRandomValues(new Uint8Array(16));
+      const key=await deriveKey(a,salt,ITER);
+      Object.assign(lock,{on:true,key,salt,iter:ITER}); setGuard({fails:0,until:0});
+      ui.backupText=''; await save();
+      ui.note={ok:true,t:'Lock is on. Your data is now encrypted on this device. Backups made before today are not encrypted: make a new one and delete the old ones.'}; render();
+    }));
+    card.append(h('p',{class:'muted small',style:'margin:0 0 10px'},'Encrypts your data on this device with a passcode, and locks the app when you open it and after a minute in the background. If you forget the passcode, the data cannot be recovered, so keep a backup.'),
+      h('div',{class:'fields'},pw('pn','New passcode','new-password'),pw('pr','Repeat passcode','new-password')),hint,
+      h('div',{class:'actions',style:'margin-top:10px'},on),msg);
+    return card;
+  }
+  const now=h('button',{type:'button',onclick:lockNow},'Lock now');
+  const chg=h('button',{class:'primary',type:'button'},'Change passcode');
+  chg.addEventListener('click',act(chg,async()=>{
+    const a=val('cn'), b=val('cr'); checkNew(a,b);
+    await tryPasscode(val('cc'));
+    const salt=crypto.getRandomValues(new Uint8Array(16));
+    const key=await deriveKey(a,salt,ITER);
+    Object.assign(lock,{key,salt,iter:ITER}); ui.backupText=''; await save();
+    ui.note={ok:true,t:'Passcode changed. Backups made with the old passcode still need the old passcode to restore.'}; render();
+  }));
+  const off=h('button',{class:'danger',type:'button'},'Turn off lock');
+  off.addEventListener('click',act(off,async()=>{
+    await tryPasscode(val('oc'));
+    Object.assign(lock,{on:false,key:null,salt:null,iter:ITER}); ui.backupText=''; await save(); setGuard({fails:0,until:0});
+    ui.note={ok:true,t:'Lock is off. Your data is stored without encryption. Encrypted backups still need their passcode to restore.'}; render();
+  }));
+  card.append(h('p',{class:'muted small',style:'margin:0 0 10px'},'Lock is on. Your data is encrypted on this device. The app locks when you open it and after 60 seconds in the background.'),
+    h('div',{class:'actions'},now),
+    h('details',{style:'margin-top:10px'},h('summary',null,'Change passcode'),
+      h('div',{class:'fields',style:'margin-top:10px'},pw('cc','Current passcode','current-password'),h('span'),pw('cn','New passcode','new-password'),pw('cr','Repeat new passcode','new-password')),hint,
+      h('div',{class:'actions',style:'margin-top:10px'},chg)),
+    h('details',null,h('summary',null,'Turn off lock'),
+      h('div',{class:'fields',style:'margin-top:10px'},pw('oc','Current passcode','current-password')),
+      h('div',{class:'actions',style:'margin-top:10px'},off)),
+    msg);
+  return card;
 }
 function vData(){
   const b=demoBanner(); if(b) view.append(b);
@@ -752,16 +974,27 @@ function vData(){
     }
     view.append(h('div',{class:'card'},h('h2',null,'Accounts'),rows));
   }
+  // passcode lock
+  view.append(lockCard());
   // backup
   const stale = !state.lastBackup ? 'No backup yet.' : 'Last backup: '+fmtDate(state.lastBackup)+'.';
   view.append(h('div',{class:'card'},h('h2',null,'Backup'),
-    h('p',{class:'muted small',style:'margin:0 0 10px'},stale+' Your data is stored only in this browser. If you clear the browser data or change phone, it is gone, so export a file after each import.'),
+    h('p',{class:'muted small',style:'margin:0 0 10px'},stale+' Your data is stored only in this browser. If you clear the browser data or change phone, it is gone, so export a file after each import.'+
+      (lock.on?' Backups are encrypted with your passcode: you will need it to restore them.':'')),
     h('div',{class:'actions'},h('button',{class:'primary',type:'button',onclick:saveBackup},'Download backup'),h('button',{type:'button',onclick:copyBackup},'Copy backup')),
     ui.backupText?h('textarea',{readonly:true,'aria-label':'Backup text',style:'margin-top:10px',onfocus:e=>e.target.select()},ui.backupText):null));
   const ta=h('textarea',{id:'rt','aria-label':'Backup text to restore',placeholder:'Paste the backup text here',oninput:e=>ui.restoreText=e.target.value},ui.restoreText||'');
   const fin=h('input',{type:'file',id:'rf',accept:'.json,application/json',onchange:async e=>{ if(e.target.files[0]) restore(await e.target.files[0].text()); }});
-  view.append(h('div',{class:'card'},h('h2',null,'Restore'),h('div',{class:'fields'},h('label',null,'From a file',fin),h('label',null,'Or paste the text',ta)),
-    h('div',{class:'actions',style:'margin-top:10px'},h('button',{type:'button',onclick:()=>restore(ta.value)},'Restore from text'))));
+  const rc=h('div',{class:'card'},h('h2',null,'Restore'),h('div',{class:'fields'},h('label',null,'From a file',fin),h('label',null,'Or paste the text',ta)),
+    h('div',{class:'actions',style:'margin-top:10px'},h('button',{type:'button',onclick:()=>restore(ta.value)},'Restore from text')));
+  if(ui.pendingRestore){
+    const rp=h('input',{type:'password',id:'rp',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
+    const go2=h('button',{class:'primary',type:'submit'},'Restore encrypted backup');
+    rc.append(h('form',{style:'margin-top:14px',onsubmit:async e=>{ e.preventDefault(); go2.disabled=true; go2.textContent='Working…'; await restore(ui.pendingRestore, rp.value); }},
+      h('div',{class:'fields'},h('label',null,'Passcode of this backup',rp)),
+      h('div',{class:'actions',style:'margin-top:10px'},go2,h('button',{type:'button',onclick:()=>{ui.pendingRestore=null;ui.note=null;render();}},'Cancel'))));
+  }
+  view.append(rc);
   // danger
   view.append(h('div',{class:'card'},h('h2',null,'Erase everything'),
     h('div',{class:'actions'},h('button',{type:'button',class:'danger',onclick:()=>{ if(ui.confirmClear){ state=blank(); state.seeded=true; save(); ui.confirmClear=false; ui.note={ok:true,t:'All data erased.'}; } else ui.confirmClear=true; render(); }},ui.confirmClear?'Tap again to erase all data':'Erase all data'))));
@@ -771,7 +1004,14 @@ function vData(){
 const hash=(location.hash||'').slice(1);
 if(TABS.some(t=>t[0]===hash)) tab=hash;
 window.addEventListener('hashchange',()=>{const x=(location.hash||'').slice(1); if(TABS.some(t=>t[0]===x)&&x!==tab){tab=x;render();}});
-window.__nw = {get state(){return state;}, Core, go, onFile, render, ui, commit};
+window.__nw = {get state(){return state;}, get locked(){return locked;}, Core, go, onFile, render, ui, commit, lockNow};
+document.getElementById('lockBtn').addEventListener('click',lockNow);
+/* auto-lock after a minute in the background: a timer while hidden, and a check on return in case timers were paused */
+let hiddenAt=0, hideTimer=null;
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){ hiddenAt=Date.now(); clearTimeout(hideTimer); hideTimer=setTimeout(()=>{ if(document.hidden) lockNow(); },AUTO_LOCK_MS); }
+  else{ clearTimeout(hideTimer); if(hiddenAt && Date.now()-hiddenAt>=AUTO_LOCK_MS) lockNow(); hiddenAt=0; }
+});
 render();
 if('serviceWorker' in navigator && location.protocol==='https:'){ window.addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); }); }
 })();
