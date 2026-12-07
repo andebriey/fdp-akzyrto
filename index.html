@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Net worth">
+<title>Net Worth Ledger</title>
+<meta name="theme-color" content="#0b6b57">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png" type="image/png">
+<style>
+/* Plan: quiet ledger look. Teal accent, cool grey paper, mono numerals. One column, tabs at the bottom. */
+:root{
+  --bg:#f3f6f5; --surface:#ffffff; --ink:#14201d; --muted:#5a6b66; --line:#d9e2df;
+  --accent:#0b6b57; --accent-ink:#ffffff; --good:#12795a; --bad:#b3402f; --warn:#8a5d00; --tint:#e6f1ee;
+  --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1715; --surface:#172421; --ink:#e6efec; --muted:#93a59f; --line:#2a3a36;
+    --accent:#4cc2a1; --accent-ink:#06241c; --good:#52c9a0; --bad:#f08a78; --warn:#e0b34f; --tint:#1d2f2b;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1715; --surface:#172421; --ink:#e6efec; --muted:#93a59f; --line:#2a3a36;
+  --accent:#4cc2a1; --accent-ink:#06241c; --good:#52c9a0; --bad:#f08a78; --warn:#e0b34f; --tint:#1d2f2b;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--ink);font:400 15px/1.5 var(--sans);-webkit-text-size-adjust:100%}
+h1,h2,h3{text-wrap:balance;margin:0}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{padding:calc(14px + env(safe-area-inset-top)) 16px 10px;max-width:600px;margin:0 auto;display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.top h1{font-size:17px;font-weight:600;letter-spacing:.01em}
+.top .where{font-size:12px;color:var(--muted)}
+main{max-width:600px;margin:0 auto;padding:4px 16px calc(96px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px}
+.card h3{font-size:15px;font-weight:600;margin-bottom:6px}
+.muted{color:var(--muted)} .small{font-size:13px}
+.hero .big{font-size:34px;font-weight:500;line-height:1.1}
+.hero .sub{margin-top:4px;color:var(--muted);font-size:13px}
+.delta.up{color:var(--good)} .delta.down{color:var(--bad)}
+.banner{background:var(--tint);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:13px}
+.rows{display:flex;flex-direction:column}
+.row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .l{min-width:0} .row .l b{font-weight:500}
+.row .r{text-align:right;white-space:nowrap}
+.pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--muted);margin-left:6px;vertical-align:1px}
+.pill.warn{color:var(--warn);border-color:var(--warn)}
+.pill.ok{color:var(--good);border-color:var(--good)}
+button,.btn{font:500 14px var(--sans);border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:9px 14px;cursor:pointer;min-height:40px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.danger{color:var(--bad);border-color:var(--bad)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[disabled]{opacity:.5;cursor:default}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+input,select,textarea{font:400 15px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:40px;width:100%}
+textarea{font:400 12px var(--mono);min-height:110px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:420px){.fields{grid-template-columns:1fr}}
+.drop{border:1.5px dashed var(--line);border-radius:10px;padding:18px;text-align:center;color:var(--muted)}
+.drop.over{border-color:var(--accent);background:var(--tint)}
+.msg{padding:10px 12px;border-radius:8px;font-size:13px;border:1px solid var(--line);background:var(--tint)}
+.msg.bad{border-color:var(--bad);color:var(--bad);background:transparent}
+.msg.good{border-color:var(--good);color:var(--good);background:transparent}
+details{border-top:1px solid var(--line);padding:10px 0}
+details:first-of-type{border-top:0}
+summary{cursor:pointer;font-weight:500}
+details ol,details ul{margin:8px 0 0;padding-left:20px}
+details li{margin:3px 0}
+svg.chart{width:100%;height:auto;display:block}
+svg.chart .grid{stroke:var(--line);stroke-width:1}
+svg.chart .line{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round}
+svg.chart .area{fill:var(--accent);opacity:.12}
+svg.chart .dot{fill:var(--accent);stroke:var(--surface);stroke-width:2}
+svg.chart text{fill:var(--muted);font:19px var(--mono)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-weight:500;color:var(--muted);text-align:right;padding:6px 0;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+td{padding:8px 0;border-bottom:1px solid var(--line);text-align:right}
+.scroll{overflow-x:auto}
+.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:4px;z-index:5}
+.tabs button{flex:1;max-width:150px;border:0;background:transparent;color:var(--muted);padding:8px 4px;border-radius:8px;font-size:13px}
+.tabs button[aria-current="page"]{color:var(--accent);background:var(--tint);font-weight:600}
+.stat{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.stat:first-child{border-top:0}
+.stat.total{font-weight:600}
+.stat>span:last-child{white-space:nowrap;text-align:right}
+.stat>span:first-child{min-width:0}
+</style>
+
+<header class="top">
+  <h1>Net Worth Ledger</h1>
+  <span class="where">Data stays on this device</span>
+</header>
+<main id="view"><noscript>This page needs JavaScript.</noscript></main>
+<nav class="tabs" id="tabs" aria-label="Sections"></nav>
+
+<script>/* Net worth tracker: import engine. No network, no DOM. Works in browser and Node. */
+(function (root) {
+  const Core = {};
+
+  /* ---------- numbers and dates ---------- */
+  Core.parseNum = function (s) {
+    if (s == null) return NaN;
+    if (typeof s === 'number') return s;
+    let t = String(s).replace(/[\s  ]/g, '');
+    if (t === '') return NaN;
+    const c = t.lastIndexOf(','), d = t.lastIndexOf('.');
+    if (c > -1 && d > -1) {
+      t = c > d ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+    } else if (c > -1) {
+      t = t.replace(',', '.');
+    }
+    return Number(t);
+  };
+
+  Core.parseDate = function (s) {
+    if (!s) return null;
+    s = String(s).trim();
+    let m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/);
+    if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[0] : null;
+  };
+
+  /* ---------- CSV ---------- */
+  Core.parseCSV = function (text) {
+    text = String(text).replace(/^﻿/, '');
+    const first = text.split(/\r?\n/)[0] || '';
+    let best = ',', bc = -1;
+    for (const d of [',', ';', '\t']) {
+      let n = 0, q = false;
+      for (const ch of first) { if (ch === '"') q = !q; else if (ch === d && !q) n++; }
+      if (n > bc) { bc = n; best = d; }
+    }
+    const rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) {
+        if (ch === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+        else f += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === best) { row.push(f); f = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(f); f = ''; rows.push(row); row = [];
+      } else f += ch;
+    }
+    if (f !== '' || row.length) { row.push(f); rows.push(row); }
+    return { rows: rows.filter(r => r.some(c => c.trim() !== '')), delimiter: best };
+  };
+
+  /* ---------- detecting the kind of file ---------- */
+  const low = a => a.map(x => String(x || '').trim().toLowerCase());
+  Core.detect = function (rows) {
+    if (!rows.length) return 'unknown';
+    const h = low(rows[0]);
+    const has = re => h.some(x => re.test(x));
+    if (has(/^(description|omschrijving)$/) && has(/^(solde|balance|saldo)$/)) return 'degiro-account';
+    if (has(/isin/) && has(/^(quantit|quantity|aantal)/) && has(/^(cl[oô]ture|closing|slotkoers)/)) return 'degiro-portfolio';
+    if (has(/^(id ordre|order id|order-id)$/) && has(/^(cours|price|koers)$/)) return 'degiro-transactions';
+    return 'unknown';
+  };
+
+  /* ---------- Degiro: classification of cash-account lines ----------
+     Words are kept per language (French checked against real files;
+     English and Dutch come from memory and still need a real file).   */
+  const RE = {
+    deposit: /d[ée]p[oô]t|deposit|storting/i,
+    withdrawal: /retrait|withdraw|opname|onttrekking/i,
+    cost: /imp[oô]t|taxe|\btax\b|belasting|frais|\bfees?\b|kosten|courtage|brokerage|connexion|connection|aansluiting/i,
+    income: /dividend|dividende|interest|int[ée]r[êe]t|rente/i,
+    neutral: /sweep|virement|compte esp|cash account|geldrekening|change|wissel|currency|achat|vente|\bbuy\b|\bsell\b|koop|verkoop|cash fund|fonds mon/i
+  };
+  Core.classifyDegiro = function (desc) {
+    const d = desc || '';
+    if (RE.deposit.test(d)) return 'deposit';
+    if (RE.withdrawal.test(d)) return 'withdrawal';
+    if (RE.cost.test(d)) return 'cost';
+    if (RE.income.test(d)) return 'income';
+    if (RE.neutral.test(d)) return 'neutral';
+    return 'other';
+  };
+
+  Core.parseDegiroAccount = function (rows) {
+    const h = low(rows[0]);
+    const iMov = h.findIndex(x => /^(mouvements|change|mutatie)$/.test(x));
+    const iBal = h.findIndex(x => /^(solde|balance|saldo)$/.test(x));
+    const iDesc = h.findIndex(x => /^(description|omschrijving)$/.test(x));
+    const iDate = 0, iTime = 1, iProd = 3, iIsin = 4;
+    if (iMov < 0 || iBal < 0 || iDesc < 0) throw new Error('Columns not recognised in this account statement.');
+    const entries = [];
+    for (const r of rows.slice(1)) {
+      const date = Core.parseDate(r[iDate]);
+      if (!date) continue;
+      const amount = Core.parseNum(r[iMov + 1]);
+      const bal = Core.parseNum(r[iBal + 1]);
+      const desc = String(r[iDesc] || '').replace(/[  ]/g, ' ').trim();
+      const e = {
+        date, time: r[iTime] || '', desc,
+        product: r[iProd] || '', isin: r[iIsin] || '',
+        ccy: (r[iMov] || '').trim(), amount: isNaN(amount) ? 0 : amount,
+        balCcy: (r[iBal] || '').trim(), balance: isNaN(bal) ? null : bal,
+        cat: Core.classifyDegiro(desc)
+      };
+      e.key = [e.date, e.time, e.desc, e.amount, e.balance].join('|');
+      entries.push(e);
+    }
+    // last EUR balance: first row carrying the newest timestamp (files list newest first)
+    let last = null;
+    for (const e of entries) {
+      if (e.balCcy !== 'EUR' || e.balance == null) continue;
+      if (!last || (e.date + e.time) > (last.date + last.time)) last = e;
+    }
+    const sums = {};
+    for (const e of entries) {
+      const k = e.cat + (e.ccy && e.ccy !== 'EUR' ? ':' + e.ccy : '');
+      const s = sums[k] || (sums[k] = { n: 0, total: 0 });
+      s.n++; s.total += e.amount;
+    }
+    const dates = entries.map(e => e.date).sort();
+    return {
+      kind: 'account', entries, sums,
+      from: dates[0], to: dates[dates.length - 1],
+      lastBalance: last ? { amount: last.balance, date: last.date } : null,
+      other: entries.filter(e => e.cat === 'other')
+    };
+  };
+
+  Core.parseDegiroPortfolio = function (rows) {
+    const h = low(rows[0]);
+    let iVal = h.findIndex(x => /montant en eur|value in eur|waarde in eur/.test(x));
+    if (iVal < 0) iVal = rows[0].length - 1;
+    const iIsin = h.findIndex(x => /isin/.test(x));
+    const iQty = h.findIndex(x => /^(quantit|quantity|aantal)/.test(x));
+    const iClose = h.findIndex(x => /^(cl[oô]ture|closing|slotkoers)/.test(x));
+    const iCcy = h.findIndex(x => /^(devise|currency|valuta)$/.test(x));
+    const positions = []; let cash = 0, total = 0;
+    for (const r of rows.slice(1)) {
+      const value = Core.parseNum(r[iVal]);
+      if (isNaN(value)) continue;
+      const name = String(r[0] || '').trim();
+      const isin = String(r[iIsin] || '').trim();
+      const isCash = !isin && /cash/i.test(name);
+      total += value;
+      if (isCash) cash += value;
+      positions.push({
+        name, isin, qty: Core.parseNum(r[iQty]), price: Core.parseNum(r[iClose]),
+        ccy: String(r[iCcy] || '').trim(), value, isCash
+      });
+    }
+    return { kind: 'portfolio', positions, cash, total: Math.round(total * 100) / 100 };
+  };
+
+  Core.parseDegiroTransactions = function (rows) {
+    const h = low(rows[0]);
+    const iQty = h.findIndex(x => /^(quantit|quantity|aantal)/.test(x));
+    const iEur = h.findIndex(x => /^(montant eur|amount eur|bedrag eur)$/.test(x));
+    const iFee = h.findIndex(x => /frais de courtage|brokerage|transactiekosten/.test(x));
+    const trades = [];
+    for (const r of rows.slice(1)) {
+      const date = Core.parseDate(r[0]);
+      if (!date) continue;
+      const qty = Core.parseNum(r[iQty]);
+      trades.push({ date, name: r[2], isin: r[3], qty, eur: Core.parseNum(r[iEur]), fee: Core.parseNum(r[iFee]) });
+    }
+    return {
+      kind: 'transactions', trades,
+      buys: trades.filter(t => t.qty > 0).length, sells: trades.filter(t => t.qty < 0).length
+    };
+  };
+
+  Core.parseFile = function (text) {
+    const { rows, delimiter } = Core.parseCSV(text);
+    const type = Core.detect(rows);
+    let result = null;
+    if (type === 'degiro-account') result = Core.parseDegiroAccount(rows);
+    else if (type === 'degiro-portfolio') result = Core.parseDegiroPortfolio(rows);
+    else if (type === 'degiro-transactions') result = Core.parseDegiroTransactions(rows);
+    return { type, delimiter, rowCount: rows.length - 1, result };
+  };
+
+  /* ---------- analysis over the saved state ---------- */
+  Core.valueAt = function (state, accountId, date) {
+    let best = null;
+    for (const s of state.snapshots) {
+      if (s.accountId === accountId && s.date <= date && (!best || s.date >= best.date)) best = s;
+    }
+    return best ? best.value : 0;
+  };
+  Core.netWorthAt = function (state, date) {
+    return state.accounts.reduce((t, a) => t + Core.valueAt(state, a.id, date), 0);
+  };
+  Core.addDays = function (iso, n) {
+    const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  /* Compare two dates: change in net worth split into money added, income, costs and market result. */
+  Core.compare = function (state, from, to) {
+    const days = Math.max(1, (new Date(to) - new Date(from)) / 86400000);
+    const months = days / 30.4375;
+    const rows = []; let tot = { from: 0, to: 0, contrib: 0, income: 0, costs: 0, result: 0, unexplained: 0 };
+    for (const a of state.accounts) {
+      const v0 = Core.valueAt(state, a.id, from), v1 = Core.valueAt(state, a.id, to);
+      const fl = state.flows.filter(f => f.accountId === a.id && f.date > from && f.date <= to && (!f.ccy || f.ccy === 'EUR'));
+      const hasFlows = state.flows.some(f => f.accountId === a.id);
+      const sum = c => fl.filter(f => f.cat === c).reduce((t, f) => t + f.amount, 0);
+      const contrib = sum('deposit') + sum('withdrawal');
+      const income = sum('income'), costs = sum('cost');
+      const delta = v1 - v0;
+      const r = { id: a.id, name: a.name, v0, v1, delta, hasFlows, contrib, income, costs };
+      if (hasFlows) r.result = delta - contrib; else r.unexplained = delta;
+      rows.push(r);
+      tot.from += v0; tot.to += v1; tot.contrib += contrib; tot.income += income; tot.costs += costs;
+      if (hasFlows) tot.result += r.result; else tot.unexplained += delta;
+    }
+    return { from, to, days, months, rows, tot, perMonth: tot.contrib / months };
+  };
+
+  root.Core = Core;
+  if (typeof module !== 'undefined') module.exports = Core;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+(function(){
+'use strict';
+const Core = window.Core;
+const KEY = 'nw.ledger.v1';
+const eur = new Intl.NumberFormat('en-GB',{style:'currency',currency:'EUR',maximumFractionDigits:2});
+const eur0 = new Intl.NumberFormat('en-GB',{style:'currency',currency:'EUR',maximumFractionDigits:0});
+const pct = x => (x>=0?'+':'')+(x*100).toFixed(1)+'%';
+const sgn = x => (x>0?'+':'')+eur.format(x);
+const uid = () => 'x'+Math.random().toString(36).slice(2,9);
+const today = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+
+/* ---------- tiny DOM helper: all data goes through textContent ---------- */
+function h(tag, attrs, ...kids){
+  const el = document.createElement(tag);
+  for(const k in (attrs||{})){
+    const v = attrs[k];
+    if(v==null||v===false) continue;
+    if(k==='class') el.className=v;
+    else if(k.startsWith('on')) el.addEventListener(k.slice(2),v);
+    else if(k==='value') el.value=v;
+    else el.setAttribute(k, v===true?'':v);
+  }
+  for(const c of kids.flat()){ if(c==null||c===false) continue; el.append(c.nodeType?c:document.createTextNode(String(c))); }
+  return el;
+}
+
+/* ---------- state ---------- */
+let state = load();
+function blank(){ return {v:1, accounts:[], snapshots:[], flows:[], lastBackup:null, seeded:false}; }
+function load(){
+  try{ const s = JSON.parse(localStorage.getItem(KEY)||'null'); if(s&&s.v===1) return s; }catch(e){}
+  return blank();
+}
+let storageOk = true;
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(state)); storageOk = true; }catch(e){ storageOk = false; }
+}
+function hasDemo(){ return state.accounts.some(a=>a.demo); }
+function removeDemo(){
+  const ids = new Set(state.accounts.filter(a=>a.demo).map(a=>a.id));
+  state.accounts = state.accounts.filter(a=>!ids.has(a.id));
+  state.snapshots = state.snapshots.filter(s=>!ids.has(s.accountId));
+  state.flows = state.flows.filter(f=>!ids.has(f.accountId));
+}
+function seedDemo(){
+  const bank = {id:uid(),name:'Current account',provider:'demo',demo:true,meta:{}};
+  const sav = {id:uid(),name:'Savings account',provider:'demo',demo:true,meta:{}};
+  const brk = {id:uid(),name:'Broker',provider:'demo',demo:true,meta:{}};
+  state.accounts.push(bank,sav,brk);
+  const now = new Date(); let broker=0;
+  for(let i=6;i>=0;i--){
+    const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+    const iso = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-01';
+    const dep = i===6?3000:500; broker = broker*(1+[0.012,-0.008,0.02,0.006,-0.015,0.018,0.01][6-i]) + dep;
+    state.snapshots.push({id:uid(),accountId:bank.id,date:iso,value:1800+((i*137)%400),source:'demo',demo:true});
+    state.snapshots.push({id:uid(),accountId:sav.id,date:iso,value:8000+(6-i)*350,source:'demo',demo:true});
+    state.snapshots.push({id:uid(),accountId:brk.id,date:iso,value:Math.round(broker*100)/100,source:'demo',demo:true});
+    state.flows.push({accountId:brk.id,date:iso,time:'09:00',cat:'deposit',amount:dep,ccy:'EUR',desc:'Deposit (demo)',key:'demo'+iso});
+    state.flows.push({accountId:brk.id,date:iso,time:'09:05',cat:'cost',amount:-2,ccy:'EUR',desc:'Fee (demo)',key:'demofee'+iso});
+  }
+  state.seeded = true; save();
+}
+if(!state.seeded && !state.accounts.length) seedDemo();
+
+/* ---------- derived ---------- */
+const snapDates = () => [...new Set(state.snapshots.map(s=>s.date))].sort();
+const series = () => snapDates().map(d=>({date:d, value:Core.netWorthAt(state,d)}));
+const fmtDate = iso => { const [y,m,d]=iso.split('-'); return d+'/'+m+'/'+y; };
+
+/* ---------- chart ---------- */
+function chart(points){
+  const NS='http://www.w3.org/2000/svg', W=600, H=240, L=8, R=8, T=24, B=36;
+  const svg=document.createElementNS(NS,'svg'); svg.setAttribute('viewBox',`0 0 ${W} ${H}`); svg.setAttribute('class','chart'); svg.setAttribute('role','img');
+  svg.setAttribute('aria-label','Net worth over time');
+  const add=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); if(text!=null) e.textContent=text; svg.appendChild(e); return e;};
+  const vals=points.map(p=>p.value); let lo=Math.min(...vals), hi=Math.max(...vals);
+  if(lo===hi){ lo-=1; hi+=1; }
+  const pad=(hi-lo)*0.12; lo-=pad; hi+=pad;
+  const t0=new Date(points[0].date).getTime(), t1=new Date(points[points.length-1].date).getTime();
+  const X=p=> points.length===1 ? W/2 : L+(new Date(p.date).getTime()-t0)/(t1-t0)*(W-L-R);
+  const Y=v=> T+(1-(v-lo)/(hi-lo))*(H-T-B);
+  for(let i=0;i<=2;i++){ const y=T+i*(H-T-B)/2; add('line',{class:'grid',x1:L,x2:W-R,y1:y,y2:y}); }
+  const lab=(v,y)=>add('text',{x:W-R,y:y,'text-anchor':'end'},eur0.format(v));
+  lab(hi-pad, T-5); lab(lo+pad, H-B-6);
+  if(points.length>1){
+    const d=points.map((p,i)=>(i?'L':'M')+X(p).toFixed(1)+' '+Y(p.value).toFixed(1)).join(' ');
+    add('path',{class:'area',d:d+` L${X(points[points.length-1]).toFixed(1)} ${H-B} L${X(points[0]).toFixed(1)} ${H-B} Z`});
+    add('path',{class:'line',d});
+  }
+  const last=points[points.length-1];
+  add('circle',{class:'dot',cx:X(last),cy:Y(last.value),r:5});
+  add('text',{x:L,y:H-8},fmtDate(points[0].date));
+  if(points.length>1) add('text',{x:W-R,y:H-8,'text-anchor':'end'},fmtDate(last.date));
+  return svg;
+}
+
+/* ---------- views ---------- */
+const view = document.getElementById('view');
+const TABS=[['overview','Overview'],['import','Import'],['compare','Compare'],['data','Data']];
+let tab='overview', flash=null;
+const ui = {file:null, parsed:null, fileName:'', accountId:'', newName:'', snapDate:today(), saved:null, error:null, from:'', to:'', confirmClear:false, backupText:'', restoreText:'', note:null};
+
+function go(t){ tab=t; ui.note=null; render(); window.scrollTo(0,0); try{ history.replaceState(null,'','#'+t); }catch(e){ try{location.hash=t;}catch(_){} } }
+function renderTabs(){
+  const nav=document.getElementById('tabs'); nav.textContent='';
+  for(const [id,name] of TABS) nav.append(h('button',{type:'button','aria-current':id===tab?'page':null,onclick:()=>go(id)},name));
+}
+function render(){
+  renderTabs(); view.textContent='';
+  ({overview:vOverview,import:vImport,compare:vCompare,data:vData})[tab]();
+}
+function demoBanner(){
+  if(!hasDemo()) return null;
+  return h('div',{class:'banner'},h('span',null,'You are looking at demo data, not your own.'),
+    h('button',{type:'button',onclick:()=>{removeDemo();save();render();}},'Clear demo data'));
+}
+
+function vOverview(){
+  const b=demoBanner(); if(b) view.append(b);
+  const pts=series();
+  if(!pts.length){
+    view.append(h('div',{class:'card'},h('h3',null,'No snapshots yet'),h('p',{class:'muted'},'Import a file from Degiro, or add a value by hand in the Data tab.'),
+      h('button',{class:'primary',type:'button',onclick:()=>go('import')},'Go to Import')));
+    return;
+  }
+  const last=pts[pts.length-1], prev=pts.length>1?pts[pts.length-2]:null;
+  const hero=h('div',{class:'card hero'},h('h2',null,'Net worth'),h('div',{class:'big num'},eur.format(last.value)),
+    h('div',{class:'sub'},'on '+fmtDate(last.date)+(prev?' · ':''),
+      prev?h('span',{class:'num delta '+(last.value>=prev.value?'up':'down')},sgn(last.value-prev.value)):null,
+      prev?' since '+fmtDate(prev.date):''));
+  view.append(hero);
+  view.append(h('div',{class:'card'},h('h2',null,'Over time'),chart(pts),
+    pts.length<2?h('p',{class:'muted small'},'Save a second snapshot, for example next month, to draw the curve.'):null));
+  const rows=h('div',{class:'rows'});
+  for(const a of state.accounts){
+    const snaps=state.snapshots.filter(s=>s.accountId===a.id&&s.date<=last.date).sort((x,y)=>y.date.localeCompare(x.date));
+    const s=snaps[0];
+    rows.append(h('div',{class:'row'},h('div',{class:'l'},h('b',null,a.name),a.demo?h('span',{class:'pill'},'demo'):null,
+      h('div',{class:'muted small'},s?'as of '+fmtDate(s.date):'no snapshot')),
+      h('div',{class:'r num'},s?eur.format(s.value):'–')));
+  }
+  view.append(h('div',{class:'card'},h('h2',null,'Accounts'),rows));
+}
+
+/* ----- import ----- */
+function crossCheck(){
+  const acc = state.accounts.find(a=>a.id===ui.accountId); const p=ui.parsed; if(!acc||!p) return null;
+  const r=p.result;
+  if(p.type==='degiro-portfolio' && acc.meta && acc.meta.lastBalance){
+    const d=r.cash-acc.meta.lastBalance.amount;
+    return Math.abs(d)<0.005
+      ? {ok:true,text:`Cash line ${eur.format(r.cash)} matches the last balance of the account statement (${fmtDate(acc.meta.lastBalance.date)}).`}
+      : {ok:false,text:`Cash line ${eur.format(r.cash)} differs from the last statement balance ${eur.format(acc.meta.lastBalance.amount)} (${fmtDate(acc.meta.lastBalance.date)}) by ${eur.format(d)}. Export both files on the same day.`};
+  }
+  if(p.type==='degiro-account' && r.lastBalance){
+    const snaps=state.snapshots.filter(s=>s.accountId===acc.id&&s.cash!=null).sort((x,y)=>y.date.localeCompare(x.date));
+    if(snaps[0]){
+      const d=snaps[0].cash-r.lastBalance.amount;
+      return Math.abs(d)<0.005
+        ? {ok:true,text:`Last balance ${eur.format(r.lastBalance.amount)} matches the cash line of your snapshot from ${fmtDate(snaps[0].date)}.`}
+        : {ok:false,text:`Last balance ${eur.format(r.lastBalance.amount)} differs from the cash line of your snapshot (${eur.format(snaps[0].cash)}, ${fmtDate(snaps[0].date)}).`};
+    }
+  }
+  return null;
+}
+function defaultAccount(){
+  const a=state.accounts.find(x=>x.provider==='degiro'); return a?a.id:'';
+}
+async function onFile(file){
+  ui.saved=null; ui.error=null; ui.parsed=null; ui.fileName=file.name;
+  try{
+    const text=await file.text(); const p=Core.parseFile(text); ui.parsed=p;
+    if(!ui.accountId||!state.accounts.some(a=>a.id===ui.accountId)) ui.accountId=defaultAccount();
+    if(p.type==='unknown'){
+      const {rows}=Core.parseCSV(text); ui.parsed.header=(rows[0]||[]).slice(0,14).join(' | ');
+    }
+  }catch(e){ ui.error='This file could not be read: '+e.message; }
+  render();
+}
+function commit(){
+  const p=ui.parsed; if(!p||!p.result) return;
+  let acc=state.accounts.find(a=>a.id===ui.accountId);
+  const hadDemo=hasDemo();
+  if(hadDemo) removeDemo();
+  if(!acc || hadDemo&&acc.demo){
+    const name=(ui.newName||'').trim()||'Degiro';
+    acc={id:uid(),name,provider:'degiro',meta:{}}; state.accounts.push(acc); ui.accountId=acc.id; ui.newName='';
+  }
+  acc.provider = acc.provider==='demo'?'degiro':acc.provider; acc.meta=acc.meta||{};
+  let msg='';
+  if(p.type==='degiro-account'){
+    const have=new Set(state.flows.filter(f=>f.accountId===acc.id).map(f=>f.key));
+    let added=0, skipped=0;
+    for(const e of p.result.entries){
+      if(have.has(e.key)){skipped++;continue;}
+      state.flows.push({accountId:acc.id,date:e.date,time:e.time,cat:e.cat,amount:e.amount,ccy:e.ccy,desc:e.desc,key:e.key}); added++;
+    }
+    const lb=p.result.lastBalance;
+    if(lb && (!acc.meta.lastBalance||lb.date>=acc.meta.lastBalance.date)) acc.meta.lastBalance=lb;
+    msg=`Saved ${added} new lines to “${acc.name}”`+(skipped?`, skipped ${skipped} already imported.`:'.');
+  }else if(p.type==='degiro-portfolio'){
+    state.snapshots=state.snapshots.filter(s=>!(s.accountId===acc.id&&s.date===ui.snapDate));
+    state.snapshots.push({id:uid(),accountId:acc.id,date:ui.snapDate,value:p.result.total,cash:p.result.cash,source:'degiro-portfolio',positions:p.result.positions.length});
+    msg=`Saved a snapshot of ${eur.format(p.result.total)} for “${acc.name}” on ${fmtDate(ui.snapDate)}.`;
+  }
+  if(hadDemo) msg+=' Demo data was removed.';
+  save(); ui.saved=msg; ui.parsed=null; ui.fileName=''; render();
+}
+function summaryTable(p){
+  const S=p.result.sums, get=k=>S[k]||{n:0,total:0};
+  const line=(label,k,note)=>h('div',{class:'stat'},h('span',null,label,note?h('span',{class:'muted small'},' '+note):null),
+    h('span',{class:'num'},get(k).n+' · '+(k==='neutral'?'':eur.format(get(k).total))));
+  const usd=Object.keys(S).filter(k=>k.includes(':')&&k.startsWith('income'));
+  const usdN=usd.reduce((t,k)=>t+S[k].n,0);
+  return h('div',null,
+    line('Deposits','deposit','money from outside'),
+    line('Withdrawals','withdrawal','money to outside'),
+    line('Dividends and interest (EUR)','income'),
+    line('Fees and taxes (EUR)','cost'),
+    line('Internal moves, currency, trades','neutral','ignored'),
+    usdN?h('div',{class:'muted small'},usdN+' dividend lines are in USD. They are not converted here; they still count in the investment result through the portfolio value.'):null);
+}
+function vImport(){
+  const b=demoBanner(); if(b) view.append(b);
+  if(ui.saved) view.append(h('div',{class:'msg good'},ui.saved,' ',h('button',{type:'button',onclick:()=>go('compare')},'Compare dates')));
+  if(ui.error) view.append(h('div',{class:'msg bad'},ui.error));
+  const input=h('input',{type:'file',id:'f',accept:'.csv,.txt,.tsv,text/csv',onchange:e=>{if(e.target.files[0]) onFile(e.target.files[0]);}});
+  const drop=h('label',{class:'drop',for:'f'},'Choose a CSV file or drop it here',input);
+  drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over');});
+  drop.addEventListener('dragleave',()=>drop.classList.remove('over'));
+  drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');if(e.dataTransfer.files[0]) onFile(e.dataTransfer.files[0]);});
+  view.append(h('div',{class:'card'},h('h2',null,'Import a file'),drop,
+    h('p',{class:'muted small',style:'margin:10px 0 0'},'Files are read in your browser. Nothing is uploaded.')));
+
+  const p=ui.parsed;
+  if(p){
+    const card=h('div',{class:'card'}); view.append(card);
+    const names={'degiro-account':'Degiro account statement','degiro-portfolio':'Degiro portfolio','degiro-transactions':'Degiro transactions','unknown':'Unknown file'};
+    card.append(h('h2',null,'Preview'),h('h3',null,names[p.type],h('span',{class:'pill'},p.rowCount+' rows')),
+      h('div',{class:'muted small'},ui.fileName));
+    if(p.type==='unknown'){
+      card.append(h('p',null,'I don’t recognise this file yet. Send me its first line and I will add support for it:'),
+        h('textarea',{readonly:true,'aria-label':'First line of the file'},p.header||''));
+      return;
+    }
+    const r=p.result;
+    if(p.type==='degiro-account'){
+      card.append(h('div',{class:'muted small'},fmtDate(r.from)+' to '+fmtDate(r.to)),summaryTable(p));
+      if(r.other.length) card.append(h('div',{class:'msg',style:'margin-top:10px'},r.other.length+' lines were not recognised and are ignored. First one: '+r.other[0].desc));
+      if(r.lastBalance) card.append(h('p',{class:'muted small'},'Last cash balance: '+eur.format(r.lastBalance.amount)+' on '+fmtDate(r.lastBalance.date)));
+    } else if(p.type==='degiro-portfolio'){
+      card.append(h('div',{class:'stat total'},h('span',null,'Total value'),h('span',{class:'num'},eur.format(r.total))),
+        h('div',{class:'stat'},h('span',null,'of which cash'),h('span',{class:'num'},eur.format(r.cash))),
+        h('div',{class:'stat'},h('span',null,'Positions'),h('span',{class:'num'},r.positions.filter(x=>!x.isCash).length)));
+      card.append(h('p',{class:'muted small'},'This file carries no date. Enter the day you exported it.'));
+    } else {
+      card.append(h('p',null,r.trades.length+' trades ('+r.buys+' buys, '+r.sells+' sells). They are not used yet: net worth and results come from the account statement and the portfolio. Trade by trade results arrive in a later version.'));
+      return;
+    }
+    const sel=h('select',{id:'acc',onchange:e=>{ui.accountId=e.target.value;render();}},
+      h('option',{value:''},'New account…'),
+      state.accounts.filter(a=>!a.demo).map(a=>h('option',{value:a.id,selected:a.id===ui.accountId},a.name)));
+    const fields=h('div',{class:'fields',style:'margin-top:12px'},
+      h('label',null,'Account',sel),
+      ui.accountId?null:h('label',null,'Name of the new account',h('input',{type:'text',id:'nn',value:ui.newName||'Degiro',oninput:e=>{ui.newName=e.target.value;}})),
+      p.type==='degiro-portfolio'?h('label',null,'Snapshot date',h('input',{type:'date',id:'sd',value:ui.snapDate,oninput:e=>{ui.snapDate=e.target.value;}})):null);
+    card.append(fields);
+    const cc=crossCheck();
+    if(cc) card.append(h('div',{class:'msg '+(cc.ok?'good':'bad'),style:'margin-top:10px'},cc.text));
+    card.append(h('div',{class:'actions',style:'margin-top:12px'},
+      h('button',{class:'primary',type:'button',onclick:()=>{ if(!ui.newName&&!ui.accountId) ui.newName='Degiro'; if(!ui.snapDate) return; commit(); }},'Save import'),
+      h('button',{type:'button',onclick:()=>{ui.parsed=null;ui.fileName='';render();}},'Cancel')));
+  }
+
+  const guide=h('div',{class:'card'},h('h2',null,'How to export'));
+  guide.append(
+    h('details',{open:p?null:true},h('summary',null,'Degiro (supported)'),
+      h('p',{class:'small muted',style:'margin:8px 0 0'},'Use the Degiro website in Safari. On iPhone, tap the aA icon and choose Request Desktop Website. Menu names differ slightly between countries.'),
+      h('ol',null,
+        h('li',null,h('b',null,'Account statement'),': Inbox, then Account Overview (or Activity, then Account Statement). Pick a start date before your first deposit, click Export, choose CSV.'),
+        h('li',null,h('b',null,'Portfolio'),': open the Portfolio page and export it if the button is offered. It holds today’s positions and cash, and has no date.'),
+        h('li',null,h('b',null,'Transactions'),' (optional for now): Inbox, then Transactions, Export, CSV.')),
+      h('p',{class:'small muted',style:'margin:8px 0 0'},'Limits: the mobile app may not offer CSV exports. Open the files untouched; saving them again in Numbers or Excel can change their format. Import the account statement first, then the portfolio exported the same day, so the app can check that both agree.')),
+    h('details',null,h('summary',null,'BNP Paribas Fortis (coming next)'),
+      h('p',{class:'small muted',style:'margin:8px 0 0'},'Transactions can be exported as CSV from Easy Banking Web, and the export lets you choose a decimal point or comma. The importer needs a sample file first. Rules for transfers between your accounts and for refunds will be added with it.')),
+    h('details',null,h('summary',null,'Adding another bank or broker later'),
+      h('p',{class:'small muted',style:'margin:8px 0 0'},'Each provider is a small profile: which columns hold the date, amount and balance, which words mean salary, fee or transfer. A new app means a new profile and a sample file, not a rewrite.')));
+  view.append(guide);
+}
+
+/* ----- compare ----- */
+function earliest(){
+  const ds=[...state.snapshots.map(s=>s.date),...state.flows.map(f=>f.date)].sort(); return ds[0];
+}
+function vCompare(){
+  const b=demoBanner(); if(b) view.append(b);
+  const ds=snapDates();
+  if(!ds.length){ view.append(h('div',{class:'card'},h('h3',null,'Nothing to compare yet'),h('p',{class:'muted'},'Save at least one snapshot first.'))); return; }
+  const latest=ds[ds.length-1];
+  if(!ui.to||ui.to>latest&&!ds.includes(ui.to)) ui.to=latest;
+  if(!ui.from) ui.from = ds.length>1?ds[ds.length-2]:Core.addDays(earliest(),-1);
+  const f=h('div',{class:'card'},h('h2',null,'Period'),
+    h('div',{class:'fields'},
+      h('label',null,'From',h('input',{type:'date',id:'cf',value:ui.from,onchange:e=>{ui.from=e.target.value;render();}})),
+      h('label',null,'To',h('input',{type:'date',id:'ct',value:ui.to,onchange:e=>{ui.to=e.target.value;render();}}))),
+    h('div',{class:'actions',style:'margin-top:10px'},
+      h('button',{type:'button',onclick:()=>{ui.from=Core.addDays(earliest(),-1);ui.to=latest;render();}},'Since the beginning'),
+      ds.length>1?h('button',{type:'button',onclick:()=>{ui.from=ds[ds.length-2];ui.to=latest;render();}},'Since last snapshot'):null));
+  view.append(f);
+  if(!(ui.from<ui.to)){ view.append(h('div',{class:'msg bad'},'The start date must be before the end date.')); return; }
+  const c=Core.compare(state,ui.from,ui.to), t=c.tot;
+  const base=t.from+t.contrib;
+  const res=h('div',{class:'card'},h('h2',null,'What changed'),
+    h('div',{class:'stat'},h('span',null,'Net worth, '+fmtDate(c.from)),h('span',{class:'num'},eur.format(t.from))),
+    h('div',{class:'stat'},h('span',null,'Net worth, '+fmtDate(c.to)),h('span',{class:'num'},eur.format(t.to))),
+    h('div',{class:'stat total'},h('span',null,'Change'),h('span',{class:'num delta '+(t.to-t.from>=0?'up':'down')},sgn(t.to-t.from))),
+    h('div',{class:'stat'},h('span',null,'Money you added',h('span',{class:'muted small'},' deposits minus withdrawals')),h('span',{class:'num'},sgn(t.contrib))),
+    h('div',{class:'stat'},h('span',null,'Money added per month',h('span',{class:'muted small'},' average')),h('span',{class:'num'},eur.format(c.perMonth))),
+    h('div',{class:'stat total'},h('span',null,'Investment result',h('span',{class:'muted small'},' change minus money added')),
+      h('span',{class:'num delta '+(t.result>=0?'up':'down')},sgn(t.result)+(base>0?'  ('+pct(t.result/base)+')':''))),
+    h('div',{class:'stat'},h('span',{class:'muted small'},'of which dividends and interest, EUR lines'),h('span',{class:'num muted small'},sgn(t.income))),
+    h('div',{class:'stat'},h('span',{class:'muted small'},'of which fees and taxes'),h('span',{class:'num muted small'},sgn(t.costs))),
+    t.unexplained?h('div',{class:'stat'},h('span',null,'Change in accounts without a statement',h('span',{class:'muted small'},' not split yet')),h('span',{class:'num'},sgn(t.unexplained))):null,
+    h('p',{class:'muted small',style:'margin:10px 0 0'},'The percentage is simple: result divided by starting value plus money added. It is not time-weighted. The result already includes fees, taxes and all dividends, USD ones included.'));
+  view.append(res);
+  const tb=h('table',null,h('thead',null,h('tr',null,h('th',null,'Account'),h('th',null,'Then'),h('th',null,'Now'),h('th',null,'Added'),h('th',null,'Result'))),
+    h('tbody',null,c.rows.map(r=>h('tr',null,h('td',null,r.name),h('td',{class:'num'},eur0.format(r.v0)),h('td',{class:'num'},eur0.format(r.v1)),
+      h('td',{class:'num'},r.hasFlows?eur0.format(r.contrib):'–'),h('td',{class:'num'},r.hasFlows?eur0.format(r.result):'–')))));
+  view.append(h('div',{class:'card'},h('h2',null,'By account'),h('div',{class:'scroll'},tb)));
+}
+
+/* ----- data ----- */
+async function saveBackup(){
+  ui.note=null;
+  const text=JSON.stringify({app:'net-worth-ledger',exported:new Date().toISOString(),state},null,1);
+  try{
+    const name='net-worth-backup-'+today()+'.json';
+    const inClaude = !!(window.claude && window.claude.use);
+    const dl = inClaude ? await window.claude.use('downloads') : null;
+    if(dl){ await dl.save({filename:name,data:text}); state.lastBackup=today(); save(); ui.note={ok:true,t:'Backup saved.'}; }
+    else if(inClaude){ ui.backupText=text; ui.note={ok:true,t:'Downloads are not available here. Copy the text below and keep it somewhere safe.'}; }
+    else {
+      // Standalone site: iPhone share sheet first (Save to Files), then a normal download.
+      const file = new File([text], name, {type:'application/json'});
+      if(navigator.canShare && navigator.canShare({files:[file]})){
+        await navigator.share({files:[file], title:name});
+        state.lastBackup=today(); save(); ui.note={ok:true,t:'Backup shared. Choose Save to Files to keep it.'};
+      } else {
+        const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+        const a=h('a',{href:url,download:name}); document.body.append(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),3000);
+        state.lastBackup=today(); save(); ui.note={ok:true,t:'Backup downloaded to your Downloads folder.'};
+      }
+    }
+  }catch(e){
+    if(e && e.name==='AbortError') ui.note={ok:false,t:'Backup cancelled.'};
+    else{
+      ui.note = e&&e.code==='declined' ? {ok:false,t:'Backup cancelled.'} : {ok:false,t:'The backup could not be saved ('+((e&&(e.code||e.name))||'error')+'). Use Copy instead.'};
+      ui.backupText=text;
+    }
+  }
+  render();
+}
+async function copyBackup(){
+  const text=JSON.stringify({app:'net-worth-ledger',exported:new Date().toISOString(),state},null,1);
+  ui.backupText=text;
+  try{ await navigator.clipboard.writeText(text); state.lastBackup=today(); save(); ui.note={ok:true,t:'Copied. Paste it into a note or file you keep safe.'}; }
+  catch(e){ ui.note={ok:false,t:'Copying was refused. Select the text below and copy it by hand.'}; }
+  render();
+}
+function restore(text){
+  try{
+    const o=JSON.parse(text); const s=o.state||o;
+    if(!s||s.v!==1||!Array.isArray(s.accounts)||!Array.isArray(s.snapshots)||!Array.isArray(s.flows)) throw new Error('This is not a backup of this app.');
+    state=s; state.seeded=true; save(); ui.note={ok:true,t:'Backup restored: '+s.accounts.length+' accounts, '+s.snapshots.length+' snapshots, '+s.flows.length+' lines.'}; ui.restoreText='';
+  }catch(e){ ui.note={ok:false,t:'Could not restore: '+e.message}; }
+  render();
+}
+function vData(){
+  const b=demoBanner(); if(b) view.append(b);
+  if(!storageOk) view.append(h('div',{class:'msg bad'},'This browser did not allow saving. Your data lives only in this tab until you make a backup.'));
+  if(ui.note) view.append(h('div',{class:'msg '+(ui.note.ok?'good':'bad')},ui.note.t));
+  // manual snapshot
+  const real=state.accounts.filter(a=>!a.demo);
+  const ms={acc:real[0]?real[0].id:'',date:today(),val:''};
+  const accSel=h('select',{id:'ma',onchange:e=>ms.acc=e.target.value},real.map(a=>h('option',{value:a.id},a.name)));
+  const nameIn=h('input',{type:'text',id:'mn',placeholder:'New account name, e.g. BNP current account'});
+  const dIn=h('input',{type:'date',id:'md',value:ms.date}), vIn=h('input',{type:'text',inputmode:'decimal',id:'mv',placeholder:'e.g. 4 250,00'});
+  const msg=h('div');
+  view.append(h('div',{class:'card'},h('h2',null,'Add a value by hand'),
+    h('p',{class:'muted small',style:'margin:0 0 10px'},'For accounts without an importer yet, such as BNP for now. Enter the balance on a date.'),
+    h('div',{class:'fields'},
+      real.length?h('label',null,'Account',accSel):null,
+      h('label',null,real.length?'…or new account':'Account name',nameIn),
+      h('label',null,'Date',dIn),h('label',null,'Balance, EUR',vIn)),
+    h('div',{class:'actions',style:'margin-top:10px'},h('button',{class:'primary',type:'button',onclick:()=>{
+      const v=Core.parseNum(vIn.value); const d=dIn.value; const nm=nameIn.value.trim();
+      msg.textContent='';
+      if(isNaN(v)||!d||(!nm&&!accSel.value)){ msg.append(h('div',{class:'msg bad',style:'margin-top:10px'},'Enter an account, a date and a number.')); return; }
+      if(hasDemo()) removeDemo();
+      let acc = nm? state.accounts.find(a=>a.name===nm) : state.accounts.find(a=>a.id===accSel.value);
+      if(!acc){ acc={id:uid(),name:nm,provider:'manual',meta:{}}; state.accounts.push(acc); }
+      state.snapshots=state.snapshots.filter(s=>!(s.accountId===acc.id&&s.date===d));
+      state.snapshots.push({id:uid(),accountId:acc.id,date:d,value:v,source:'manual'}); save(); ui.note={ok:true,t:'Saved '+eur.format(v)+' for '+acc.name+' on '+fmtDate(d)+'.'}; render();
+    }},'Save value')),msg));
+  // accounts
+  if(real.length){
+    const rows=h('div',{class:'rows'});
+    for(const a of real){
+      const n=state.snapshots.filter(s=>s.accountId===a.id).length, m=state.flows.filter(f=>f.accountId===a.id).length;
+      rows.append(h('div',{class:'row'},h('div',{class:'l'},h('b',null,a.name),h('div',{class:'muted small'},n+' snapshots · '+m+' statement lines')),
+        h('div',{class:'r'},h('button',{type:'button',class:'danger',onclick:()=>{ if(ui.del===a.id){ state.accounts=state.accounts.filter(x=>x.id!==a.id); state.snapshots=state.snapshots.filter(x=>x.accountId!==a.id); state.flows=state.flows.filter(x=>x.accountId!==a.id); ui.del=null; save(); } else ui.del=a.id; render(); }},ui.del===a.id?'Tap again to delete':'Delete'))));
+    }
+    view.append(h('div',{class:'card'},h('h2',null,'Accounts'),rows));
+  }
+  // backup
+  const stale = !state.lastBackup ? 'No backup yet.' : 'Last backup: '+fmtDate(state.lastBackup)+'.';
+  view.append(h('div',{class:'card'},h('h2',null,'Backup'),
+    h('p',{class:'muted small',style:'margin:0 0 10px'},stale+' Your data is stored only in this browser. If you clear the browser data or change phone, it is gone, so export a file after each import.'),
+    h('div',{class:'actions'},h('button',{class:'primary',type:'button',onclick:saveBackup},'Download backup'),h('button',{type:'button',onclick:copyBackup},'Copy backup')),
+    ui.backupText?h('textarea',{readonly:true,'aria-label':'Backup text',style:'margin-top:10px',onfocus:e=>e.target.select()},ui.backupText):null));
+  const ta=h('textarea',{id:'rt','aria-label':'Backup text to restore',placeholder:'Paste the backup text here',oninput:e=>ui.restoreText=e.target.value},ui.restoreText||'');
+  const fin=h('input',{type:'file',id:'rf',accept:'.json,application/json',onchange:async e=>{ if(e.target.files[0]) restore(await e.target.files[0].text()); }});
+  view.append(h('div',{class:'card'},h('h2',null,'Restore'),h('div',{class:'fields'},h('label',null,'From a file',fin),h('label',null,'Or paste the text',ta)),
+    h('div',{class:'actions',style:'margin-top:10px'},h('button',{type:'button',onclick:()=>restore(ta.value)},'Restore from text'))));
+  // danger
+  view.append(h('div',{class:'card'},h('h2',null,'Erase everything'),
+    h('div',{class:'actions'},h('button',{type:'button',class:'danger',onclick:()=>{ if(ui.confirmClear){ state=blank(); state.seeded=true; save(); ui.confirmClear=false; ui.note={ok:true,t:'All data erased.'}; } else ui.confirmClear=true; render(); }},ui.confirmClear?'Tap again to erase all data':'Erase all data'))));
+}
+
+/* ---------- start ---------- */
+const hash=(location.hash||'').slice(1);
+if(TABS.some(t=>t[0]===hash)) tab=hash;
+window.addEventListener('hashchange',()=>{const x=(location.hash||'').slice(1); if(TABS.some(t=>t[0]===x)&&x!==tab){tab=x;render();}});
+window.__nw = {get state(){return state;}, Core, go, onFile, render, ui, commit};
+render();
+if('serviceWorker' in navigator && location.protocol==='https:'){ window.addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); }); }
+})();
+</script>
+</body>
+</html>
